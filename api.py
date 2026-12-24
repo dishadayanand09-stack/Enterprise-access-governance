@@ -4,9 +4,6 @@ REST API for the Enterprise Access Governance System.
 Run: python3 api.py
 Then: curl http://localhost:5000/users
 
-Note: Uses Flask (not FastAPI) because this sandbox environment has no
-internet access to install FastAPI. Flask covers the same REST needs;
-swapping frameworks later would only touch this file.
 """
 
 from flask import Flask, request, jsonify
