@@ -5,6 +5,10 @@ Every entry stores a hash of itself PLUS the previous entry's hash
 (a hash chain, same idea used in blockchains / git commits). If anyone
 edits or deletes a past log row directly in the database, the chain
 breaks and verify_log_integrity() will detect exactly where.
+
+The timestamp is stored as the exact text that was hashed. The database
+never converts it, so the check gives the same result on PostgreSQL
+and SQLite.
 """
 
 import hashlib
@@ -14,23 +18,9 @@ from db import run
 GENESIS_HASH = "0" * 64  # hash of the very first entry's "previous" pointer
 
 
-def _normalize_ts(ts):
-    """
-    Always return the same string for the same moment in time.
-    PostgreSQL hands back datetime objects (and may change the time zone
-    or the format), while the writer uses a string. Normalizing both
-    sides to one format is what keeps the hash stable.
-    """
-    if isinstance(ts, str):
-        ts = datetime.fromisoformat(ts)
-    if ts.tzinfo is None:
-        ts = ts.replace(tzinfo=timezone.utc)
-    return ts.astimezone(timezone.utc).isoformat(timespec="microseconds")
-
-
 def _compute_hash(prev_hash, ts, actor, action, details):
     payload = (
-        f"{prev_hash}|{_normalize_ts(ts)}|{actor}|{action}|{details or ''}"
+        f"{prev_hash}|{ts}|{actor}|{action}|{details or ''}"
     ).encode("utf-8")
     return hashlib.sha256(payload).hexdigest()
 
@@ -45,7 +35,7 @@ def _get_last_hash():
 
 def log_action(actor, action, details=""):
     """Append a new tamper-evident entry to the audit log."""
-    ts = _normalize_ts(datetime.now(timezone.utc))
+    ts = datetime.now(timezone.utc).isoformat(timespec="microseconds")
     prev_hash = _get_last_hash()
     curr_hash = _compute_hash(prev_hash, ts, actor, action, details)
 
