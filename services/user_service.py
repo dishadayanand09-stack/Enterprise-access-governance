@@ -1,5 +1,6 @@
 """User lifecycle: onboarding (create) and offboarding (deactivate)."""
 
+from datetime import datetime, timezone
 from db import run, run_returning_id
 from services.audit_service import log_action
 
@@ -60,6 +61,17 @@ def list_users():
     ]
 
 
+def _is_expired(expires_at):
+    """True if the grant has an expiry time that is already in the past."""
+    if expires_at is None or expires_at == "":
+        return False
+    if isinstance(expires_at, str):
+        expires_at = datetime.fromisoformat(expires_at)
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    return expires_at <= datetime.now(timezone.utc)
+
+
 def get_user_roles(user_id):
     """Active, non-expired roles currently held by a user."""
     rows = run(
@@ -71,4 +83,5 @@ def get_user_roles(user_id):
     return [
         {"grant_id": r[0], "role": r[1], "granted_by": r[2], "granted_at": r[3], "expires_at": r[4]}
         for r in rows
+        if not _is_expired(r[4])
     ]
