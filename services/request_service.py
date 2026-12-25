@@ -21,6 +21,17 @@ def _now_iso():
     return datetime.now(timezone.utc).isoformat()
 
 
+def _is_expired(expires_at):
+    """True if the grant has an expiry time that is already in the past."""
+    if expires_at is None or expires_at == "":
+        return False
+    if isinstance(expires_at, str):
+        expires_at = datetime.fromisoformat(expires_at)
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    return expires_at <= datetime.now(timezone.utc)
+
+
 def request_access(user_id, role_id, justification="", duration_days=None):
     user = get_user(user_id)
     if not user:
@@ -128,17 +139,18 @@ def list_pending_requests():
 
 def check_and_expire_grants(actor="system-scheduler"):
     """
-    Simulates a scheduled job: deactivates any user_roles grants whose
-    expires_at has passed. Call this periodically (e.g. via cron in a
-    real deployment).
+    Cleanup job: deactivates any user_roles grants whose expires_at has
+    passed. Access checks no longer depend on this job, because expired
+    grants are ignored when access is evaluated. This job just tidies the
+    records and writes the audit entries.
     """
-    now = _now_iso()
-    expired = run(
-        """SELECT id, user_id, role_id FROM user_roles
-           WHERE is_active = %s AND expires_at IS NOT NULL AND expires_at < %s""",
-        (True, now), fetch="all",
+    candidates = run(
+        """SELECT id, user_id, role_id, expires_at FROM user_roles
+           WHERE is_active = %s AND expires_at IS NOT NULL""",
+        (True,), fetch="all",
     )
-    for grant_id, user_id, role_id in expired:
+    expired = [c for c in candidates if _is_expired(c[3])]
+    for grant_id, user_id, role_id, _ in expired:
         run("UPDATE user_roles SET is_active = %s WHERE id = %s", (False, grant_id))
         log_action(actor, "ACCESS_EXPIRED",
                    f"grant_id={grant_id} user_id={user_id} role_id={role_id}")
