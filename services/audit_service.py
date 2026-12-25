@@ -8,13 +8,30 @@ breaks and verify_log_integrity() will detect exactly where.
 """
 
 import hashlib
+from datetime import datetime, timezone
 from db import run
 
 GENESIS_HASH = "0" * 64  # hash of the very first entry's "previous" pointer
 
 
+def _normalize_ts(ts):
+    """
+    Always return the same string for the same moment in time.
+    PostgreSQL hands back datetime objects (and may change the time zone
+    or the format), while the writer uses a string. Normalizing both
+    sides to one format is what keeps the hash stable.
+    """
+    if isinstance(ts, str):
+        ts = datetime.fromisoformat(ts)
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=timezone.utc)
+    return ts.astimezone(timezone.utc).isoformat(timespec="microseconds")
+
+
 def _compute_hash(prev_hash, ts, actor, action, details):
-    payload = f"{prev_hash}|{ts}|{actor}|{action}|{details}".encode("utf-8")
+    payload = (
+        f"{prev_hash}|{_normalize_ts(ts)}|{actor}|{action}|{details or ''}"
+    ).encode("utf-8")
     return hashlib.sha256(payload).hexdigest()
 
 
@@ -28,8 +45,7 @@ def _get_last_hash():
 
 def log_action(actor, action, details=""):
     """Append a new tamper-evident entry to the audit log."""
-    from datetime import datetime, timezone
-    ts = datetime.now(timezone.utc).isoformat()
+    ts = _normalize_ts(datetime.now(timezone.utc))
     prev_hash = _get_last_hash()
     curr_hash = _compute_hash(prev_hash, ts, actor, action, details)
 
