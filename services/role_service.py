@@ -1,6 +1,7 @@
 """Role and permission definitions, and role<->permission mapping."""
 
-from db import run, run_returning_id
+from datetime import datetime, timezone
+from db import run, run_returning_id, BACKEND
 from services.audit_service import log_action
 
 
@@ -75,14 +76,29 @@ def get_role_permissions(role_id):
 APPROVER_ROLES = {"ADMIN", "MANAGER"}
 
 
+def _is_expired(expires_at):
+    """True if the grant has an expiry time that is already in the past."""
+    if expires_at is None or expires_at == "":
+        return False
+    if isinstance(expires_at, str):
+        expires_at = datetime.fromisoformat(expires_at)
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    return expires_at <= datetime.now(timezone.utc)
+
+
 def is_approver(username):
-    """Check whether a given username currently holds an approver role."""
+    """
+    Check whether a given username currently holds an approver role.
+    A role whose expires_at has passed does not count, even if the
+    expiry job has not run yet.
+    """
     rows = run(
-        """SELECT r.name FROM user_roles ur
+        """SELECT r.name, ur.expires_at FROM user_roles ur
            JOIN roles r ON ur.role_id = r.id
            JOIN users u ON ur.user_id = u.id
            WHERE u.username = %s AND ur.is_active = %s""",
         (username, True), fetch="all",
     )
-    held_roles = {r[0] for r in rows}
+    held_roles = {name for name, expires_at in rows if not _is_expired(expires_at)}
     return bool(held_roles & APPROVER_ROLES)
